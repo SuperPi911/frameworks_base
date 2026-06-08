@@ -693,6 +693,7 @@ private fun ContentScope.SingleShade(
                                                     ContainerColors.defaultContainerColor,
                                                 ),
                                             modifier = Modifier.fillMaxWidth(),
+                                            allowVolumeSlider = true,
                                         )
                                     }
                                 }
