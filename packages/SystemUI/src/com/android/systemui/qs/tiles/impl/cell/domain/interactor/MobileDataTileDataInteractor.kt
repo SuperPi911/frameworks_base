@@ -217,14 +217,16 @@ constructor(
         return flowOf(isSupported && user.identifier == mainUser)
     }
 
+    // EvoX: the standalone Mobile data tile no longer depends on the
+    // qs_split_internet_tile_rw rollout flag, so it stays available alongside
+    // the combined Internet tile. Hardware capability is still required.
     fun isTileSupported(): Boolean {
-        val splitInternetEnabled = QsSplitInternetTile.isEnabled
         val hasDataCapabilities = connectivityConstants.hasDataCapabilities
         qsTileLogger.logInfo(
             tileSpec,
-            "isTileSupported: splitInternetEnabled=$splitInternetEnabled, hasDataCapabilities=$hasDataCapabilities",
+            "isTileSupported: hasDataCapabilities=$hasDataCapabilities",
         )
-        return splitInternetEnabled && hasDataCapabilities
+        return hasDataCapabilities
     }
 
     companion object {
