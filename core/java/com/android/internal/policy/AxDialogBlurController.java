@@ -89,6 +89,13 @@ public final class AxDialogBlurController {
     private int mGeneration;
 
     public static AxDialogBlurController create(Window window, DecorView decor, boolean isDialog) {
+        // EvoX: never attach the dialog-blur controller to an input-method window.
+        // The controller runs updateBackgrounds() (a recursive view-tree walk) on every
+        // pre-draw; on the keyboard window that stalls the IME and desyncs its text
+        // state, which makes deleted characters get re-committed.
+        if (window.getAttributes().type == WindowManager.LayoutParams.TYPE_INPUT_METHOD) {
+            return null;
+        }
         if ((!isDialog && !window.isFloating()
                 && !(window.getCallback() instanceof AlertActivity))
                 || !isSupported(window.getContext())) {
