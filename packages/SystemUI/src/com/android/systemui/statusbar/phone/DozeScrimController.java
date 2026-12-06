@@ -137,17 +137,13 @@ public class DozeScrimController implements StateListener {
             callback.onPulseStarted();
 
             // ScrimController.Callback#onFinished is no longer triggered when flexiglass is
-            // on, but we still need to schedule the pulse out
+            // on, but we still need to schedule the pulse out.
+            // Keep a timeout fallback for all pulse reasons (including notifications/docking)
+            // so a missed external pulseOutNow() cannot leave the doze pulse stuck on.
             mDozeLog.tracePulseEvent("schedule pulse-out", mDozing, mPulseReason);
-            // Notifications should time out on their own.  Pulses due to notifications should
-            // instead be managed externally based off the notification's lifetime.
-            // Dock also controls the time out by itself.
-            if (mPulseReason != DozeLog.PULSE_REASON_NOTIFICATION
-                    && mPulseReason != DozeLog.PULSE_REASON_DOCKING) {
-                mHandler.postDelayed(mPulseOut, mDozeParameters.getPulseVisibleDuration());
-                mHandler.postDelayed(mPulseOutExtended,
-                        mDozeParameters.getPulseVisibleDurationExtended());
-            }
+            mHandler.postDelayed(mPulseOut, mDozeParameters.getPulseVisibleDuration());
+            mHandler.postDelayed(mPulseOutExtended,
+                    mDozeParameters.getPulseVisibleDurationExtended());
         }
     }
 
