@@ -3775,66 +3775,6 @@ class DesktopTasksController(
             return
         }
 
-        val deskId = getOrCreateDefaultDeskId(displayId, userId)
-        if (deskId != null) {
-            launchIntentInDesk(pendingIntent, options, displayId, userId, deskId)
-            return
-        }
-
-        // No desk root is available. This happens when the display was not pre-warmed with a desk
-        // root, for example because it was not considered desktop-mode eligible when it was added,
-        // or because the warm-up request has not completed yet. Previously this method simply
-        // returned here, which made tapping an app in the taskbar a silent no-op.
-        logW(
-            "startLaunchIntentTransition: no default desk in displayId=%d for userId=%d",
-            displayId,
-            userId,
-        )
-        if (
-            !desksController.canCreateDeskInDisplay(
-                displayId,
-                userId,
-                enforceDeskLimit = false,
-            )
-        ) {
-            // The display does not support desks at all. Launch the app directly so the tap is
-            // not lost.
-            launchIntentDirectlyOnDisplay(pendingIntent, options, displayId)
-            return
-        }
-
-        // Create the desk and then launch into it, but do not wait indefinitely for the desk root
-        // to appear: if it is not ready in time, launch the app directly so it is still shown.
-        var launched = false
-        val fallback =
-            Runnable {
-                if (!launched) {
-                    launched = true
-                    logW(
-                        "startLaunchIntentTransition: desk not ready in displayId=%d, " +
-                            "launching directly",
-                        displayId,
-                    )
-                    launchIntentDirectlyOnDisplay(pendingIntent, options, displayId)
-                }
-            }
-        mainExecutor.executeDelayed(fallback, DESK_CREATION_TIMEOUT_MS)
-        desksController.createDesk(displayId, userId, enforceDeskLimit = false) { createdDeskId ->
-            if (!launched) {
-                launched = true
-                launchIntentInDesk(pendingIntent, options, displayId, userId, createdDeskId)
-            }
-        }
-    }
-
-    /** Launches [pendingIntent] as a freeform task inside [deskId] on [displayId]. */
-    private fun launchIntentInDesk(
-        pendingIntent: PendingIntent,
-        options: Bundle,
-        displayId: Int,
-        userId: Int,
-        deskId: Int,
-    ) {
         val repository = userRepositories.getProfile(userId)
         val packageManager = userProfileContexts.getOrCreate(userId).packageManager
         val resolveInfo =
@@ -3880,9 +3820,86 @@ class DesktopTasksController(
             return
         }
 
+        val deskId = getOrCreateDefaultDeskId(displayId, userId)
+        if (deskId == null) {
+            // No desk root is available. This happens when the display was not pre-warmed with a desk
+            // root, for example because it was not considered desktop-mode eligible when it was added,
+            // or because the warm-up request has not completed yet. Previously this method simply
+            // returned here, which made tapping an app in the taskbar a silent no-op.
+            ProtoLog.w(
+                WM_SHELL_DESKTOP_MODE,
+                "startLaunchIntentTransition: no default desk in displayId=%d for userId=%d",
+                displayId,
+                userId,
+            )
+            if (
+                !desksController.canCreateDeskInDisplay(
+                    displayId,
+                    userId,
+                    enforceDeskLimit = false,
+                )
+            ) {
+                // The display does not support desks at all. Launch the app directly so the tap is
+                // not lost.
+                launchIntentDirectlyOnDisplay(pendingIntent, options, displayId)
+                return
+            }
+
+            // Create the desk and then launch into it, but do not wait indefinitely for the desk root
+            // to appear: if it is not ready in time, launch the app directly so it is still shown.
+            var launched = false
+            val fallback =
+                Runnable {
+                    if (!launched) {
+                        launched = true
+                        ProtoLog.w(
+                            WM_SHELL_DESKTOP_MODE,
+                            "startLaunchIntentTransition: desk not ready in displayId=%d, " +
+                                "launching directly",
+                            displayId,
+                        )
+                        launchIntentDirectlyOnDisplay(pendingIntent, options, displayId)
+                    }
+                }
+            mainExecutor.executeDelayed(fallback, DESK_CREATION_TIMEOUT_MS)
+            desksController.createDesk(displayId, userId, enforceDeskLimit = false) {
+                createdDeskId ->
+                if (!launched) {
+                    launched = true
+                    launchIntentInDesk(pendingIntent, options, displayId, userId, createdDeskId)
+                }
+            }
+            return
+        }
+        launchIntentInDesk(pendingIntent, options, displayId, userId, deskId)
+    }
+
+    /** Launches [pendingIntent] as a freeform task inside [deskId] on [displayId]. */
+    private fun launchIntentInDesk(
+        pendingIntent: PendingIntent,
+        options: Bundle?,
+        displayId: Int,
+        userId: Int,
+        deskId: Int,
+    ) {
+        val repository = userRepositories.getProfile(userId)
+        val packageManager = userProfileContexts.getOrCreate(userId).packageManager
+        val resolveInfo =
+            if (Flags.checkDesktopExemptionsBeforeLaunchIntent()) {
+                pendingIntent.intent?.let { intent ->
+                    packageManager.resolveActivityAsUser(intent, /* flags= */ 0, userId)
+                }
+            } else {
+                null
+            }
+        val activityInfo = resolveInfo?.activityInfo
         val displayLayout = displayController.getDisplayLayout(displayId)
         if (displayLayout == null) {
-            logW("launchIntentInDesk: no display layout for displayId=%d", displayId)
+            ProtoLog.w(
+                WM_SHELL_DESKTOP_MODE,
+                "launchIntentInDesk: no display layout for displayId=%d",
+                displayId,
+            )
             return
         }
         val componentName =
@@ -3918,6 +3935,7 @@ class DesktopTasksController(
                 flexibleLaunchSize = rememberedBounds == null
             }
 
+        val wct = WindowContainerTransaction()
         wct.sendPendingIntent(pendingIntent, null, ops.toBundle())
         startLaunchTransition(
             TRANSIT_OPEN,
@@ -3939,13 +3957,13 @@ class DesktopTasksController(
      */
     private fun launchIntentDirectlyOnDisplay(
         pendingIntent: PendingIntent,
-        options: Bundle,
+        options: Bundle?,
         displayId: Int,
     ) {
         val displayLayout = displayController.getDisplayLayout(displayId)
         val wct = WindowContainerTransaction()
         val ops =
-            ActivityOptions.fromBundle(options).apply {
+            ActivityOptions.fromBundle(options ?: Bundle()).apply {
                 launchWindowingMode = WINDOWING_MODE_FREEFORM
                 pendingIntentBackgroundActivityStartMode =
                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
